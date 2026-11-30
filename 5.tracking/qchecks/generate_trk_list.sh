@@ -8,6 +8,7 @@ fi
 brickid=$1
 input=$2
 output="trk_${brickid}.txt"
+brickdir=$PWD
 
 # Format brickid with 6 digits
 brick=$(printf "b%06d" "$((10#$brickid))")

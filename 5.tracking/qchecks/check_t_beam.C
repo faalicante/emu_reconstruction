@@ -134,7 +134,11 @@ TH1F *make_hpleff(TTree *tr_tree, TCut cut, const char *suff )
 
 void check_t_beam(int brick, int cellx, int celly)
 {
+<<<<<<< Updated upstream
   TFile *f = TFile::Open(Form("cell_%i0_%i0/b%06i/b%06i.0.0.0.trk.root", cellx, celly, brick, brick), "READ");
+=======
+  TFile *f = TFile::Open(Form("cell_%i0_%i0/b%06i/b%06i.0.%i.%i.trk.root", cellx, celly, brick, brick, cellx, celly), "READ");
+>>>>>>> Stashed changes
   if (!f) return;
   TTree *tr_tree = (TTree*)f->Get("tracks");
   gStyle->SetOptStat("ne");
@@ -334,4 +338,8 @@ void check_t_beam(int brick, int cellx, int celly)
   t->DrawText(0.25,0.0001, Form("%s/%s    %s",gSystem->WorkingDirectory(),tr_tree->GetCurrentFile()->GetName(),time.AsString()) );
 
   if(gROOT->IsBatch()) c->SaveAs(Form("report_trk/b_%i0_%i0.png",cellx, celly));
+<<<<<<< Updated upstream
 }
+=======
+}
+>>>>>>> Stashed changes

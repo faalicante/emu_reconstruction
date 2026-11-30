@@ -19,3 +19,4 @@ source /afs/cern.ch/user/s/snd2cern/public/fedra/setup_new.sh
 cd $EXP_DIR
 
 root -l -b -q /afs/cern.ch/work/f/falicant/public/emu_reconstruction/5.tracking/check_t.C\($BRICKID,$xcell,$ycell\)
+root -l -b -q /afs/cern.ch/work/f/falicant/public/emu_reconstruction/5.tracking/check_t_beam.C\($BRICKID,$xcell,$ycell\)
