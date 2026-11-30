@@ -1,4 +1,90 @@
-#include "QuadratTest3.C"
+#include <TH2F.h>
+#include <TMath.h>
+#include <vector>
+#include <algorithm>
+#include <cmath>
+
+// ----------------------------------------------------------------------
+//  RobustUniformityEstimator
+//    - Input:  TH2F* h              : filled histogram (weights = 1)
+//              double tailFraction  : fraction to trim from each tail (default 0.05)
+//    - Output: double ratio = sigma / sqrt(mean) of trimmed bin contents
+// ----------------------------------------------------------------------
+double RobustUniformityEstimator(TH2F* h, double tailFraction = 0.05) {
+
+    int nX = h->GetNbinsX();
+    int nY = h->GetNbinsY();
+
+    // ---- 1. Find bounding box of non‑zero bins ----
+    int minX = nX + 1, maxX = 0;
+    int minY = nY + 1, maxY = 0;
+
+    for (int ix = 1; ix <= nX; ++ix) {
+        for (int iy = 1; iy <= nY; ++iy) {
+            if (h->GetBinContent(ix, iy) != 0.0) {
+                if (ix < minX) minX = ix;
+                if (ix > maxX) maxX = ix;
+                if (iy < minY) minY = iy;
+                if (iy > maxY) maxY = iy;
+            }
+        }
+    }
+
+    // If no non‑zero bins, return 1.0 (no information)
+    if (minX > maxX || minY > maxY) return 1.0;
+
+    // ---- 2. Shrink by one bin on each side to avoid edge effects ----
+    minX += 1;
+    maxX -= 1;
+    minY += 1;
+    maxY -= 1;
+
+    // Ensure we still have a valid region (at least 2×2 bins)
+    if (minX > maxX || minY > maxY) return 1.0;
+
+    // ---- 3. Collect all bin contents in the shrunk rectangle ----
+    std::vector<double> contents;
+    contents.reserve((maxX - minX + 1) * (maxY - minY + 1));
+
+    for (int ix = minX; ix <= maxX; ++ix) {
+        for (int iy = minY; iy <= maxY; ++iy) {
+            double c = h->GetBinContent(ix, iy);
+            contents.push_back(c);
+        }
+    }
+
+    int nBins = contents.size();
+    if (nBins < 10) return 1.0;   // too few bins for meaningful trimming
+
+    // ---- 4. Sort and trim tails ----
+    std::sort(contents.begin(), contents.end());
+
+    int lower = (int)(tailFraction * nBins);
+    int upper = nBins - lower;   // exclusive index
+    if (upper <= lower) return 1.0;
+
+    // ---- 5. Compute mean and sigma of the central part ----
+    double sum = 0.0, sum2 = 0.0;
+    int nKept = upper - lower;
+    for (int i = lower; i < upper; ++i) {
+        double val = contents[i];
+        sum += val;
+        sum2 += val * val;
+    }
+
+    double mean = sum / nKept;
+    double variance = (sum2 / nKept) - (mean * mean);
+    // Use population variance (or sample variance, difference is negligible for large n)
+    if (variance < 0) variance = 0;
+    double sigma = std::sqrt(variance);
+
+    // Avoid division by zero
+    if (mean <= 0) return 1.0;
+
+    double ratio = sigma / std::sqrt(mean);
+    return ratio;
+}
+
 
 TH1F *spectrum_eff(TH1 *heff )
 {
@@ -46,13 +132,15 @@ TH1F *make_hpleff(TTree *tr_tree, TCut cut, const char *suff )
 }
 
 
-void check_t_beam(const char *name="tr_beam")
+void check_t_beam(int brick, int cellx, int celly)
 {
+  TFile *f = TFile::Open(Form("cell_%i0_%i0/b%06i/b%06i.0.0.0.trk.root", cellx, celly, brick, brick), "READ");
+  if (!f) return;
+  TTree *tr_tree = (TTree*)f->Get("tracks");
   gStyle->SetOptStat("ne");
   gStyle->SetPadRightMargin(0.15);
   //gStyle->SetPalette(107);
 
-  TTree *tr_tree = (TTree*)(gDirectory->Get("tracks"));
   tr_tree->SetAlias("npl0","(s[nseg-1].eScanID.ePlate-s[0].eScanID.ePlate+1)");
   tr_tree->SetAlias("dx","(s[nseg-1].eX-s[0].eX)");
   tr_tree->SetAlias("dy","(s[nseg-1].eY-s[0].eY)");
@@ -87,14 +175,19 @@ void check_t_beam(const char *name="tr_beam")
   TText *tn40 = new TText(0.2,0.5, Form("nseg>40: %d",n40)); tn40->SetNDC();
   tn40->SetTextColor(kRed);   tn40->SetTextSize(0.07); tn40->Draw();
 
-  c->cd(3);
+  TVirtualPad *p4 = c->cd(4);
+  p4->SetLogy();
+  p4->SetGridy();
   tr_tree->SetLineColor(kRed);
-  tr_tree->Draw("s[0].eScanID.ePlate>>hpl(60,0,60)", cbeam);
+  tr_tree->Draw("s[0].eScanID.ePlate>>hpl(60,0,60)", cbeam, "goff");
+  TH1F *hpl = (TH1F*)gDirectory->Get("hpl");
+  hpl->SetTitle("Tracks starts & stops");
+  hpl->Draw();
   tr_tree->SetLineColor(kBlue);
   tr_tree->Draw("s[nseg-1].eScanID.ePlate",cbeam,"same");
   tr_tree->SetLineColor(kBlack);
 
-  c->cd(4)->SetGrid();
+  c->cd(7)->SetGrid();
   TH1F *hpleff_20 = make_hpleff(tr_tree, "nseg>20" && cbeam, "eff20" );
   hpleff_20->SetLineColor(kBlue);
   hpleff_20->SetLineWidth(3);
@@ -147,23 +240,48 @@ void check_t_beam(const char *name="tr_beam")
   TH2F *hxy = new TH2F("hxy",Form("beam tracks (%s && %s)", cseg.GetTitle(),cbeam.GetTitle()), nbinx, xmin, xmin+bin*nbinx, nbiny, ymin, ymin+bin*nbiny);
   tr_tree->Draw("t.eY:t.eX>>hxy", cseg && cbeam,"colz");
 
-  float uniformity = RobustUniformityEstimator(hxy, 0.01);
-  TText *t_p = new TText(0.2,0.5,Form("uniformity = %5.2f",uniformity)); t_p->SetNDC(); t_p->SetTextSize(0.075); t_p->Draw();
+  float uniformity = 1./RobustUniformityEstimator(hxy, 0.01);
+  TText *t_p  = new TText(0.2,0.5,"uniformity (from 0 to 1)"); t_p->SetNDC(); t_p->SetTextSize(0.055); t_p->Draw();
+  TLatex *t_p1 = new TLatex(); t_p1->SetTextSize(0.055); t_p1->DrawLatexNDC(0.3,0.4,Form("U_{%d} = %5.2f",(int)bin, uniformity));
 
   c->cd(6);
+  TH3D *hp3_eff = new TH3D("hp3_eff","hp3_eff",nbinx,xmin,xmax, nbiny,ymin,ymax, 105, 0, 1.05);
+  //  TProfile2D *hp2_eff = new TProfile2D("hp2_eff","hp2_eff",nbinx,xmin,xmax, nbiny,ymin,ymax, 0, 1.05);
+  tr_tree->Draw("(nseg-2.0)/(npl0-2.0):t.eY:t.eX>>hp3_eff", cseg && cbeam ,"goff");
+  TProfile2D *hp2_eff = hp3_eff->Project3DProfile("yx");
+  hp2_eff->SetTitle(Form("efficiency vs xy (%s && %s)", cseg.GetTitle(),cbeam.GetTitle()));
+  float mean = hp3_eff->GetMean(3);
+  float rms = hp3_eff->GetRMS(3);
+  hp2_eff->SetMaximum( TMath::Min((float)(mean+1.5*rms),(float)1.05) );
+  hp2_eff->SetMinimum( TMath::Max((float)(mean-1.5*rms),(float)0.) );
+  hp2_eff->SetContour(256);
+  hp2_eff->Draw("colz");
+
+  /*
   TProfile2D *hlxy = new TProfile2D( "hlxy", Form("nseg vs xy (%s && %s)", cseg.GetTitle(),cbeam.GetTitle()),
-    hxy->GetNbinsX(), hxy->GetXaxis()->GetXmin(), hxy->GetXaxis()->GetXmax(),
-    hxy->GetNbinsY(), hxy->GetYaxis()->GetXmin(), hxy->GetYaxis()->GetXmax());
+  hxy->GetNbinsX(), hxy->GetXaxis()->GetXmin(), hxy->GetXaxis()->GetXmax(),
+  hxy->GetNbinsY(), hxy->GetYaxis()->GetXmin(), hxy->GetYaxis()->GetXmax());
   hlxy->SetMinimum(0);
   hlxy->SetMaximum(60);
   tr_tree->Draw("nseg:t.eY:t.eX>>hlxy",  "nseg>20" && cbeam ,"prof colz");
-  //uniformity = RobustUniformityEstimator(hlxy, 0.01);
-  //TText *t_pl = new TText(0.2,0.5,Form("uniformity = %5.2f",uniformity)); t_pl->SetNDC(); t_pl->SetTextSize(0.07); t_pl->Draw();
+  */
 
 
-  c->cd(7)->SetGrid();
+  c->cd(8)->SetGrid();
+  tr_tree->Draw("(nseg-2.0)/(npl0-2.0):t.Theta()>>h_eff", "nseg>20" ,"prof goff");
+  TProfile *h_eff = (TProfile*)(gDirectory->Get("h_eff"));
+  h_eff->SetMaximum(1.05);
+  h_eff->Draw();
+
+
+  c->cd(3)->SetGrid();
   TH1 *hpltr_cum1 = make_htrpl(tr_tree, cbeam, "cum1" );
+  hpltr_cum1->SetTitle("tracks vs plate");
   hpltr_cum1->Draw();
+
+  tr_tree->SetLineColor(1); tr_tree->SetLineStyle(2);
+  tr_tree->Draw("s.eScanID.ePlate",cbeam,"same");
+
   TH1 *hpltr_cum20 = make_htrpl(tr_tree, "nseg>20" && cbeam, "cum20" );
   hpltr_cum20->SetLineColor(kBlue);
   hpltr_cum20->Draw("same");
@@ -209,17 +327,11 @@ void check_t_beam(const char *name="tr_beam")
   hntr40->Draw("same");
 */
 
-  c->cd(8)->SetGrid();
-  tr_tree->Draw("(nseg-2.0)/(npl0-2.0):t.Theta()>>h_eff", "nseg>20" ,"prof goff");
-  TProfile *h_eff = (TProfile*)(gDirectory->Get("h_eff"));
-  h_eff->SetMaximum(1.05);
-  h_eff->Draw();
-
   c->cd(0);
   TDatime time;
   TText *t = new TText();
   t->SetTextSize(0.015);
   t->DrawText(0.25,0.0001, Form("%s/%s    %s",gSystem->WorkingDirectory(),tr_tree->GetCurrentFile()->GetName(),time.AsString()) );
 
-  if(gROOT->IsBatch()) c->SaveAs(Form("%s.png",name));
+  if(gROOT->IsBatch()) c->SaveAs(Form("report_trk/b_%i0_%i0.png",cellx, celly));
 }

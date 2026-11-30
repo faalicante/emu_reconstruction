@@ -10,7 +10,7 @@ mkdir -p "${TMP_DIR}"
 rm -f "${TMP_DIR}"/*.root
 
 echo "Pre-compiling C++ macro..."
-root -l -b -q "process_single_file.C+" > /dev/null 2>&1
+root -l -b -q -e ".L process_single_file.C+" > /dev/null 2>&1
 
 # Verify the .so file was generated
 if [ ! -f "process_single_file_C.so" ]; then

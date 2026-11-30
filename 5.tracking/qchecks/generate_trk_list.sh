@@ -25,8 +25,8 @@ while read -r cellid; do
     y=$(( (cellid / 18 + 1) * 10 ))
 
     # Write path
-    echo "cell_${x}_${y}/${brick}/${brick}.0.0.0.trk.root" >> "$output"
+    echo "$input/cell_${x}_${y}/${brick}/${brick}.0.0.0.trk.root" >> "$output"
 
-done < "$input"
+done < "$input/cells.dat"
 
 echo "Generated $output"
